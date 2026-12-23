@@ -338,3 +338,55 @@ class TestLexicalOverlapGate:
         monkeypatch.setattr(cp, "_MIN_VECTOR_CONFIDENCE", 0.30)
         hits = [self._hit("FUNCTION parse_config in core/config.py:10 — load settings", 0.38, 0.45)]
         assert self._run("xqzvwk plorf", hits)["status"] == "ok"
+
+
+class TestDocOnlyGate:
+    """#561 — with no code hit at all, doc hits came back for any query, nonsense included."""
+
+    @staticmethod
+    def _doc(text, vector_score, final_score=0.42):
+        return {"text": text, "final_score": final_score, "vector_score": vector_score,
+                "source": "docs/history/changelog.rst"}
+
+    _run = staticmethod(TestLexicalOverlapGate._run)
+
+    _DOCS = [
+        "Periodic Tasks: celery beat is a scheduler; it kicks off tasks at regular intervals.",
+        "Can I change the interval of a periodic task at runtime? Yes, use a custom schedule class.",
+        "Fixed a race in the redis result backend; the SSL option is now honoured.",
+        "It is unlikely that this happens; return the tax report and contributors list.",
+    ]
+
+    def _hits(self, vector_score=0.33):
+        return [self._doc(t, vector_score) for t in self._DOCS]
+
+    def test_nonsense_queries_return_no_confident_match(self):
+        for query in ("zzqxjv unlikely gibberish 99187",       # 1 of 4 words in the docs
+                      "quantum banana harvest schedule",       # 1 of 4
+                      "purple elephant tax return"):           # 2 of 4: half is not enough
+            result = self._run(query, self._hits())
+            assert result["status"] == "no_confident_match", query
+            assert result["sections"] == []
+            assert result["best_score"] == 0.42
+
+    def test_real_doc_only_queries_keep_their_results(self):
+        for query in ("periodic task interval at runtime", "redis result backend ssl", "celery beat"):
+            result = self._run(query, self._hits())
+            assert result["status"] == "ok", query
+            assert result["sections"] and result["sections"][0]["type"] == "doc_hit"
+
+    def test_high_vector_score_passes_without_word_overlap(self):
+        assert self._run("quantum banana harvest schedule", self._hits(0.50))["status"] == "ok"
+
+    def test_doc_intent_query_keeps_old_behaviour(self):
+        assert self._run("explain the quantum banana harvest", self._hits())["status"] == "ok"
+
+    def test_code_hits_still_use_the_code_gate(self):
+        code = {"text": "FUNCTION schedule_beat in celery/beat.py:10 — quantum scheduler",
+                "final_score": 0.45, "vector_score": 0.38, "source": "ast"}
+        assert self._run("quantum banana harvest schedule", [code] + self._hits())["status"] == "ok"
+
+    def test_coverage_env_override(self, monkeypatch):
+        import interface.tools.context_pack as cp
+        monkeypatch.setattr(cp, "_MIN_DOC_WORD_COVERAGE", 0.2)
+        assert self._run("quantum banana harvest schedule", self._hits())["status"] == "ok"

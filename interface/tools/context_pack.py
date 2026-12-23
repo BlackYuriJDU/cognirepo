@@ -185,6 +185,28 @@ def _query_overlaps_hits(query: str, code_hits: list[dict]) -> bool:
     return False
 
 
+# Doc-only gate (#561). When retrieval finds no code at all, only doc hits are left, and their
+# scores sit in the same 0.30-0.45 band for nonsense ("zzqxjv unlikely gibberish 99187") as for
+# real questions. A query with no code hit is trusted only when its best vector score clears
+# _MIN_VECTOR_CONFIDENCE or MORE than this share of its meaningful words appears in the doc hits:
+# incidental words ("schedule" in "quantum banana harvest schedule", "tax" and "return" in
+# "purple elephant tax return") are not enough.
+_MIN_DOC_WORD_COVERAGE: float = float(os.environ.get("COGNIREPO_MIN_DOC_WORD_COVERAGE", "0.5"))
+
+
+def _query_word_coverage(query: str, hits: list[dict]) -> float:
+    """Share of the query's meaningful words that appear in at least one hit's text."""
+    q_words = {w for w in _words(query) if len(w) >= 3 and w not in _OVERLAP_STOPWORDS}
+    if not q_words:
+        return 0.0
+    seen: set[str] = set()
+    for hit in hits:
+        seen |= q_words & _words(hit.get("text", ""))
+        if seen == q_words:
+            break
+    return len(seen) / len(q_words)
+
+
 def _is_doc_query(query: str) -> bool:
     """Return True when the query intent is architecture/overview/documentation."""
     return bool(_DOC_INTENT_PATTERN.search(query))
@@ -439,6 +461,18 @@ def context_pack(
                 code_hits,
             )
         )
+        # ── doc-only gate (#561) ───────────────────────────────────────────
+        # With no code hit, the gates above never ran, and doc hits came back for any query.
+        if not code_hits and other_hits and not doc_intent and not _gibberish:
+            _gibberish = (
+                max((c.get("vector_score", 0.0) for c in other_hits), default=0.0) < _MIN_VECTOR_CONFIDENCE
+                and _query_word_coverage(
+                    correct_typos(expand_abbreviations(query), _vocabulary, _known_words, max_edits=1),
+                    other_hits,
+                ) <= _MIN_DOC_WORD_COVERAGE
+            )
+            if _gibberish:
+                best_score = max((c.get("final_score", 0.0) for c in other_hits), default=0.0)
         if _gibberish:
             result = {
                 "query": query,
@@ -448,7 +482,7 @@ def context_pack(
                 "truncated": False,
                 "best_score": round(best_score, 4),
                 "suggestion": (
-                    "no query word appears in any retrieved code; try a symbol name or "
+                    "no query word appears in any retrieved code (or too few in the docs); try a symbol name or "
                     "different keywords, or fall back to grep."
                 ),
             }

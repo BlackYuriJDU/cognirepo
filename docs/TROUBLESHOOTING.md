@@ -53,6 +53,8 @@ N should be > 0.
 (typical for a misspelt name or a very vague phrase). Use an exact symbol name or different
 keywords, or fall back to grep. To loosen the check, lower `COGNIREPO_MIN_VECTOR_CONFIDENCE`
 (default `0.45`; `0` turns the check off).
+When only doc hits come back (no code hit at all), more than half of the query's meaningful words
+must also appear in them; lower `COGNIREPO_MIN_DOC_WORD_COVERAGE` (default `0.5`) to loosen that.
 
 ---
 

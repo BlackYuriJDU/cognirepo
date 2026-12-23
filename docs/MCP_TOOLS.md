@@ -35,9 +35,10 @@ Call this **before reading any source file**. Do not call it for known short fil
 `status` is always one of: `"ok"` | `"no_confident_match"` | `"index_empty"`.
 When `status == "no_confident_match"` the response also includes `"best_score"` and `"suggestion"`.
 
-`no_confident_match` is returned in two cases (code-intent queries only; queries phrased as documentation or architecture questions, such as "how does …" or "explain …", keep the previous behaviour):
+`no_confident_match` is returned in three cases (code-intent queries only; queries phrased as documentation or architecture questions, such as "how does …" or "explain …", keep the previous behaviour):
 - no code hit clears the confidence floor (`COGNIREPO_MIN_CONFIDENCE`, default `0.20`), or
 - no meaningful word of the query appears in any returned code hit **and** the best `vector_score` is below `COGNIREPO_MIN_VECTOR_CONFIDENCE` (default `0.45`). Words are compared after splitting camelCase and snake_case and ignoring very short or common words, so `ParseConfig` matches `parse_config`. This stops nonsense queries from getting a full set of unrelated sections; fall back to grep when you see it.
+- retrieval finds no code hit at all, only doc hits, **and** their best `vector_score` is below `COGNIREPO_MIN_VECTOR_CONFIDENCE` **and** no more than half of the query's meaningful words appear in those doc hits (`COGNIREPO_MIN_DOC_WORD_COVERAGE`, default `0.5`). Doc chunks such as changelogs score in the same band for nonsense as for real questions, so one or two incidental words (`schedule` in "quantum banana harvest schedule") are not enough (#561).
 
 Common abbreviations in the query (`ctx`, `tmpl`, `cfg`, `req`, `resp`, `msg`, `err`, `env`, ...) are expanded before retrieval, so `tmpl rendering` also searches for `template`. The original words are kept, so a symbol named `ctx` still matches. When this or another query enhancement changes the query, the response includes `"enhanced_query"` (the text sent to retrieval) and `"enhancement_method"` (for example `"ABBREVIATION"`, `"TYPO"` or `"ABBREVIATION+TYPO"`).
 
