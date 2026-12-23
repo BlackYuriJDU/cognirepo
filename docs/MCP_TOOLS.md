@@ -33,6 +33,8 @@ Call this **before reading any source file**. Do not call it for known short fil
 ```
 
 `status` is always one of: `"ok"` | `"no_confident_match"` | `"index_empty"`.
+
+A code section (`bucket: "code"`) also carries `symbol_name`, the symbol at `source` (`file:line`), as in file mode. Doc, memory and episodic sections have none.
 When `status == "no_confident_match"` the response also includes `"best_score"` and `"suggestion"`.
 
 `no_confident_match` is returned in two cases (code-intent queries only; queries phrased as documentation or architecture questions, such as "how does …" or "explain …", keep the previous behaviour):

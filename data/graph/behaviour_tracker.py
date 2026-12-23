@@ -875,12 +875,13 @@ class BehaviourTracker:
     # ── score access ──────────────────────────────────────────────────────────
 
     def get_hot_symbols(self, top_k: int = 10) -> list[dict]:
-        """Return top_k symbols by hit_count, sorted descending."""
+        """Return top_k code symbols (``file::name`` keys) by hit_count, sorted descending."""
+        from data.graph.graph_utils import is_symbol_key  # pylint: disable=import-outside-toplevel
         weights = self.data.get("symbol_weights", {})
         scored = [
             {"symbol_id": sid, "name": sid.split("::")[-1], "hit_count": int(v.get("hit_count", 0))}
             for sid, v in weights.items()
-            if isinstance(v, dict)
+            if isinstance(v, dict) and is_symbol_key(sid)
         ]
         scored.sort(key=lambda x: x["hit_count"], reverse=True)
         return scored[:top_k]

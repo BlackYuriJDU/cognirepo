@@ -147,10 +147,11 @@ def _enhance(raw_query: str, bt: "BehaviourTracker") -> EnhancedQuery:
 
 def _get_hot_symbols(symbol_weights: dict, top_k: int = 15) -> list[tuple[str, str]]:
     """Return [(symbol_name, node_id)] sorted by hit_count descending."""
+    from data.graph.graph_utils import is_symbol_key  # pylint: disable=import-outside-toplevel
     scored = [
         (node_id, float(v.get("hit_count", 0)))
         for node_id, v in symbol_weights.items()
-        if isinstance(v, dict)
+        if isinstance(v, dict) and is_symbol_key(node_id)
     ]
     scored.sort(key=lambda x: x[1], reverse=True)
     result = []

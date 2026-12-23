@@ -539,8 +539,27 @@ def _auto_store_hook(tool_name: str, result) -> None:
         pass  # auto-store is always best-effort
 
 
-def _behaviour_record_query(query: str, result) -> None:
-    """Best-effort behaviour tracking for retrieval calls. Never raises."""
+def _section_behaviour_key(section: dict) -> str:
+    """``file::name`` for a context_pack code section, the key retrieval scores with (#577).
+
+    Code sections carry ``symbol_name`` and ``source`` ``file:line``; doc, memory and episodic
+    sections are not symbols and give ``""``.
+    """
+    from data.graph.graph_utils import behaviour_key  # pylint: disable=import-outside-toplevel
+    name = section.get("symbol_name")
+    source = section.get("source") or ""
+    if not name or section.get("bucket") != "code" or ":" not in source:
+        return ""
+    return behaviour_key(name, source.rsplit(":", 1)[0])
+
+
+def _behaviour_record_query(query: str, result, keys: "list[str] | None" = None,
+                            confident: "bool | None" = None) -> None:
+    """Best-effort behaviour tracking for retrieval calls. Never raises.
+
+    ``keys`` overrides the symbols read from ``result`` (``lookup_symbol`` results have no
+    name); ``confident`` overrides the score check that decides whether the hits count.
+    """
     if not _behaviour_enabled():
         return
     try:
@@ -550,16 +569,17 @@ def _behaviour_record_query(query: str, result) -> None:
         g = _get_graph()
         bt = BehaviourTracker(g, db_adapter=_LVDB(), store_fn=_store_memory)
         symbols: list[str] = []
-        if isinstance(result, list):
+        if keys is not None:
+            symbols = list(keys)
+        elif isinstance(result, list):
             from data.graph.graph_utils import behaviour_key  # pylint: disable=import-outside-toplevel
             symbols = [behaviour_key(r.get("name", ""), r.get("file", "")) for r in result if isinstance(r, dict)]
         elif isinstance(result, dict):
-            for sec in result.get("sections", []):
-                sym = sec.get("symbol") or sec.get("file", "")
-                if sym:
-                    symbols.append(sym)
+            symbols = [_section_behaviour_key(sec) for sec in result.get("sections", []) if isinstance(sec, dict)]
+        # one hit per symbol per call, however many sections or locations name it
+        symbols = list(dict.fromkeys(s for s in symbols if s))
         qid = str(_uuid.uuid4())[:8]
-        bt.record_query(qid, query, [s for s in symbols if s])
+        bt.record_query(qid, query, symbols)
         # Auto-feedback in MCP-only workflow: treat high-confidence results as useful
         # so symbol_weights accumulate even without a file watcher.
         high_conf_sections = []
@@ -570,7 +590,7 @@ def _behaviour_record_query(query: str, result) -> None:
             ]
         elif isinstance(result, list):
             high_conf_sections = [r for r in result if isinstance(r, dict) and float(r.get("score", r.get("final_score", 0))) > 0.5]
-        if high_conf_sections and symbols:
+        if (confident if confident is not None else bool(high_conf_sections)) and symbols:
             bt.record_feedback(qid, useful=True)
         patterns = bt.data.get("interaction_style", {}).get("query_patterns", [])
         if len(patterns) % BehaviourTracker._STYLE_SUMMARIZE_EVERY == 0 and patterns:
@@ -1386,8 +1406,10 @@ def lookup_symbol(name: str, include_org: bool = False, repo_path: str | None = 
             except Exception:  # pylint: disable=broad-except
                 pass
         result = []
+        hit_keys: list[str] = []  # file::name of each local definition, as retrieval scores it (#577)
         # the index names a method by its bare name, so `Class.method` and a padded name match on that
         bare_names = {name.strip(), name.strip().rpartition(".")[2]}
+        from data.graph.graph_utils import behaviour_key  # pylint: disable=import-outside-toplevel
         for loc in locations:
             file_path = loc["file"]
             line = loc["line"]
@@ -1396,6 +1418,7 @@ def lookup_symbol(name: str, include_org: bool = False, repo_path: str | None = 
             for sym in file_data.get("symbols", []):
                 if sym["name"] in bare_names and sym["start_line"] == line:
                     sym_type = sym["type"]
+                    hit_keys.append(behaviour_key(sym["name"], file_path))
                     break
             result.append({"file": file_path, "line": line, "type": sym_type, "repo": "local"})
 
@@ -1426,7 +1449,8 @@ def lookup_symbol(name: str, include_org: bool = False, repo_path: str | None = 
     if not result:
         return _lookup_miss(name, _root, index_empty)
 
-    _behaviour_record_query(name, result)
+    # An exact definition found by name is a confident hit; sibling-repo results are not keyed.
+    _behaviour_record_query(name, result, keys=hit_keys, confident=True)
     return result
 
 
@@ -2243,8 +2267,10 @@ def get_agent_bootstrap(repo_path: str | None = None) -> dict:
                 from data.graph.behaviour_tracker import BehaviourTracker  # pylint: disable=import-outside-toplevel
                 g = _get_graph()
                 bt = BehaviourTracker(g, store_fn=_store_memory)
+                from data.graph.graph_utils import is_symbol_key  # pylint: disable=import-outside-toplevel
                 sw = bt.data.get("symbol_weights", {})
-                top = sorted(sw.items(), key=lambda x: x[1].get("hit_count", 0), reverse=True)[:8]
+                top = sorted(((k, v) for k, v in sw.items() if is_symbol_key(k) and isinstance(v, dict)),
+                             key=lambda x: x[1].get("hit_count", 0), reverse=True)[:8]
                 hot_symbols = [sym for sym, _ in top]
                 profile = bt.get_user_profile()
                 framing = {

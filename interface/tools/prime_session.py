@@ -296,9 +296,10 @@ def prime_session() -> dict:
         from data.graph.knowledge_graph import KnowledgeGraph as _KG  # pylint: disable=import-outside-toplevel
         from data.graph.behaviour_tracker import BehaviourTracker  # pylint: disable=import-outside-toplevel
         bt = BehaviourTracker(_KG())
+        from data.graph.graph_utils import is_symbol_key  # pylint: disable=import-outside-toplevel
         weights = bt.data.get("symbol_weights", {})
         hot = sorted(
-            [(k, v.get("hit_count", 0)) for k, v in weights.items()],
+            [(k, v.get("hit_count", 0)) for k, v in weights.items() if is_symbol_key(k)],
             key=lambda x: x[1],
             reverse=True,
         )[:5]

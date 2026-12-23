@@ -512,9 +512,12 @@ def context_pack(
             file_ref: Optional[str] = None
             window_text: Optional[str] = None
 
+            symbol_name: Optional[str] = None
             if source_label == "ast" and " in " in text:
                 # format: "FUNCTION foo in src/bar.py:42 — docstring"
                 try:
+                    head = text.split(" in ", 1)[0].split(" ", 1)
+                    symbol_name = head[1] if len(head) == 2 else None
                     location_part = text.split(" in ", 1)[1].split(" — ")[0]
                     if ":" in location_part:
                         fpath, lineno_str = location_part.rsplit(":", 1)
@@ -546,13 +549,17 @@ def context_pack(
 
             # Label code vs doc hits for agent routing
             hit_type = "symbol" if source_label == "ast" else "doc_hit"
-            sections.append({
+            section = {
                 "type": hit_type,
                 "source": file_ref or "memory",
                 "score": round(score, 4),
                 "content": content,
                 "bucket": "code" if source_label == "ast" else "doc",
-            })
+            }
+            if symbol_name and file_ref:
+                # as file-mode sections do; also the key behaviour tracking records hits under (#577)
+                section["symbol_name"] = symbol_name
+            sections.append(section)
             token_budget -= tok
 
             # COGNIREPO-502: track which independence group (hybrid.py's component_id)

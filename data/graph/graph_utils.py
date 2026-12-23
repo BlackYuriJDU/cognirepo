@@ -103,6 +103,19 @@ def behaviour_key(name: str, file: str | None = None) -> str:
     return name or file or ""
 
 
+def is_symbol_key(key: str) -> bool:
+    """Whether a ``symbol_weights`` key names a code symbol (``file::name``).
+
+    Keys recorded before #568 include retrieval labels (``ast``, ``memory``, ``init_doc``, ...)
+    and ``lookup_symbol`` used to record bare file paths; neither is a symbol, so hot-symbol
+    lists skip them (#577). The entries stay on disk; ranking already ignores them.
+    """
+    if not isinstance(key, str) or "::" not in key:
+        return False
+    file_part, _, name = key.rpartition("::")
+    return bool(file_part) and bool(name)
+
+
 def node_id_from_symbol_record(symbol: dict, file_path: str) -> str:
     """
     Convenience wrapper for ASTIndexer symbol records.
