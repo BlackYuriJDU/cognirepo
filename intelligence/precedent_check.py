@@ -148,12 +148,24 @@ def _inflections(verb: str) -> set[str]:
     return forms
 
 
-_VERB_WORDS = frozenset(form for verb in _PROPOSE_VERBS for form in _inflections(verb))
-_VERB_FORMS = r"(?:" + "|".join(sorted(_VERB_WORDS, key=len, reverse=True)) + r")"
+def _any_of(words) -> str:
+    return r"(?:" + "|".join(sorted(words, key=len, reverse=True)) + r")"
+
+
+_VERB_OF_FORM = {form: verb for verb in _PROPOSE_VERBS for form in _inflections(verb)}
+_GERUNDS = frozenset(form for form in _VERB_OF_FORM if form.endswith("ing"))
+# "hardcoded", "shared", "built": after "no" these describe the forbidden thing.
+_PARTICIPLES = {form: verb for form, verb in _VERB_OF_FORM.items()
+                if form not in _PROPOSE_VERBS and form not in _GERUNDS and not form.endswith("s")}
+# "never", "don't", ... take a verb, which is not part of the forbidden thing. "no", "avoid" and
+# "stop" take a noun or an -ing form, so "import" in "no import cycles" stays (#581 review).
 _PROHIBITION = re.compile(
-    r"^\s*(?:never|don\'?t|do\s+not|must\s+not|should\s+not|shouldn\'?t|avoid|no|stop)\s+"
-    r"(?:(?P<verb>" + _VERB_FORMS + r")\s+(?:(?:to|on|in)\s+)?)?"
-    r"(?P<phrase>.+)$",
+    r"^\s*(?:"
+    r"(?P<verb_cue>never|don\'?t|do\s+not|must\s+not|should\s+not|shouldn\'?t)\s+"
+    r"(?:(?P<verb>" + _any_of(_VERB_OF_FORM) + r")\s+(?:(?:to|on|in)\s+)?)?"
+    r"|(?:avoid|no|stop)\s+"
+    r"(?:(?P<gerund>" + _any_of(_GERUNDS) + r")\s+(?:(?:to|on|in)\s+)?|use\s+of\s+)?"
+    r")(?P<phrase>.+)$",
     re.IGNORECASE,
 )
 # The instruction must open by proposing an action, so "don't add global state" (which agrees
@@ -231,9 +243,10 @@ _STOPWORDS = frozenset({"the", "and", "for", "any", "all", "new", "with", "into"
 # yaml.load and not yaml (#581 review); a sentence's final dot is not part of a word.
 _WORD = re.compile(r"[\w'-]+(?:\.[\w'-]+)*")
 # Scope words that only mean "anywhere": "never use pickle in this codebase" names no place.
-_GENERIC_SCOPES = frozenset({"project", "codebase", "repo", "repository", "code", "source",
-                             "anything", "anywhere", "everywhere", "app", "application", "here",
-                             "general", "production", "prod"})
+# "code", "source code", "app" and "production" are places: "never store secrets in source
+# code" leaves "store secrets in the keyring" alone (#581 review).
+_GENERIC_SCOPES = frozenset({"project", "codebase", "repo", "repository", "anything", "anywhere",
+                             "everywhere", "here", "general"})
 
 
 def _norm(word: str) -> str:
@@ -241,9 +254,11 @@ def _norm(word: str) -> str:
 
     A final ``s`` (not ``ss``/``us``/``is``), then a final ``e``, are dropped and a final ``y``
     becomes ``i``, so cache/caches, cookie/cookies, dependency/dependencies, class/classes and
-    size/sizes each meet on one key.
+    size/sizes each meet on one key. "prod" is "production".
     """
     word = word.lower().strip("'-")
+    if word == "prod":
+        word = "production"
     if len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
         word = word[:-1]
     if len(word) > 3 and word.endswith("e"):
@@ -251,6 +266,15 @@ def _norm(word: str) -> str:
     if len(word) > 3 and word.endswith("y"):
         word = word[:-1] + "i"
     return word
+
+
+def _word_keys(word: str) -> set[str]:
+    """What a word of the instruction can match: the word itself and, for a dotted name, each
+    run of its parts, so "pickle.dumps" is a use of pickle and "os.path.join" of os.path. A
+    decision's own dotted name stays whole: yaml.safe_load is not yaml.load (#581 review)."""
+    parts = word.split(".")
+    return {_norm(".".join(parts[i:j]))
+            for i in range(len(parts)) for j in range(i + 1, len(parts) + 1)}
 
 
 def _content_words(text: str) -> set[str]:
@@ -307,18 +331,18 @@ def _negated(words: list[str], index: int) -> bool:
 def _proposes_words(instruction: str, wanted: set[str], end: int | None = None) -> bool:
     """Every forbidden word appears in the instruction, and not only under a negation."""
     words = _instruction_words(instruction, end)
-    normed = [_norm(w) for w in words]
-    if not wanted or not wanted <= set(normed):
+    keys = [_word_keys(w) for w in words]
+    if not wanted or not wanted <= set().union(*keys):
         return False
-    first = min(wanted, key=normed.index)
-    return any(not _negated(words, i) for i, w in enumerate(normed) if w == first)
+    first = next(k & wanted for k in keys if k & wanted)
+    return any(not _negated(words, i) for i, k in enumerate(keys) if k & first)
 
 
 def _names_place(instruction: str, context: set[str], end: int | None) -> bool:
     """The instruction names one of the decision's place words, and not only under a
     negation: "write logs to stderr, not stdout" does not name stdout (#581 review)."""
     words = _instruction_words(instruction, end)
-    return any(_norm(w) in context and not _negated(words, i) for i, w in enumerate(words))
+    return any(_word_keys(w) & context and not _negated(words, i) for i, w in enumerate(words))
 
 
 def _proposed_concepts(text: str) -> set[str]:
@@ -382,12 +406,16 @@ def _prohibition_matches(instruction: str, decisions: list[dict]) -> list[dict]:
             continue
         phrase = found.group("phrase")
         decision_verb = ""
-        if not found.group("verb"):
-            # "never hardcode API keys": a leading word the instruction opens with too is the
-            # decision's verb, not part of the forbidden thing.
+        if not found.group("verb") and not found.group("gerund"):
+            # A leading word the instruction opens with too is the decision's verb, not part of
+            # the forbidden thing: "never obfuscate error messages". After "no" only a
+            # participle is: "no hardcoded keys" and "hardcode the key".
             head = re.match(r"([A-Za-z][\w-]*)\s+(\S.*)$", phrase)
-            if head and head.group(1).lower() == lead.group(1).lower():
-                decision_verb, phrase = head.group(1), head.group(2)
+            opener = head.group(1).lower() if head else ""
+            if not found.group("verb_cue"):
+                opener = _PARTICIPLES.get(opener, "")
+            if opener and opener == lead.group(1).lower():
+                decision_verb, phrase = opener, head.group(2)
         end = _action_end(instruction, decision_verb)
         if end is None:
             continue
@@ -400,7 +428,12 @@ def _prohibition_matches(instruction: str, decisions: list[dict]) -> list[dict]:
         # holds for concept matches as well (#581 reviews).
         if context and not _names_place(instruction, context, end):
             continue
-        if _proposes_words(instruction, wanted, end) or proposed & _concepts(clause):
+        # "no writes to disk" forbids the act itself, so an instruction that opens with that verb
+        # ("write the index to disk") proposes it. Only with a place: "no cache" is about the noun.
+        act = _VERB_OF_FORM.get(_cut(phrase, _PHRASE_END)[0].strip().lower())
+        forbidden_act = bool(context and act) and act == lead.group(1).lower()
+        if (forbidden_act or _proposes_words(instruction, wanted, end)
+                or proposed & _concepts(clause)):
             matches.append(entry)
     return matches
 

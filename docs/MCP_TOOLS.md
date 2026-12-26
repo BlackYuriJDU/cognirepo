@@ -771,7 +771,8 @@ phrase: it stops at a clause break, the approved alternative ("never use pickle,
 only pickle), a reason, or the first preposition ("never add print statements to the MCP server"
 forbids print statements, so "add a tool to the MCP server" is not flagged). A break word counts only
 as a whole word ("don't use in-memory caches" keeps "in-memory caches"), and the decision's verb may
-be in any form ("avoid using X", "stop storing Y"). Words that can also be verbs stay part of the head ("don't add a cache" forbids a cache,
+be in any form ("avoid using X", "stop storing Y"). After "no", "avoid" and "stop" a plain verb is
+read as a noun and stays in the head ("no import cycles" forbids import cycles, not cycles). Words that can also be verbs stay part of the head ("don't add a cache" forbids a cache,
 "never use wildcard imports" forbids wildcard imports); only the instruction's own opening verb is
 skipped, so "cache the parser results" is not a cache. The instruction must contain all of the
 head's content words (singular and plural meet: dependencies/dependency, cookies/cookie,
@@ -779,9 +780,11 @@ caches/cache). When the decision names a place after the preposition ("never sto
 config files", "never write logs to stdout"), the instruction must name the place too, whatever the
 length of the head, so "store API keys in the keyring" and "store the API keys" are not flagged.
 A place named only under a negation does not count ("write logs to stderr, not stdout"), and scope
-words that mean "anywhere" (project, codebase, repo, code, app, ...) are not a place, so "never use
-pickle in this codebase" still matches "use pickle to cache the index". A dotted name is one word
-("don't use yaml.load" forbids yaml.load, not yaml.safe_load), and a dot ends the head only when a
+words that mean "anywhere" (project, codebase, repo, anywhere, ...) are not a place, so "never use
+pickle in this codebase" still matches "use pickle to cache the index". "code", "source code", "app"
+and "production" are places: "never use SQLite in production" leaves "use SQLite for the tests" alone.
+A decision's dotted name is one word ("don't use yaml.load" forbids yaml.load, not yaml.safe_load),
+an instruction's also counts by its parts ("never use pickle" matches "use pickle.dumps"), and a dot ends the head only when a
 space or the end of the text follows it. A match can also come from a term of the same entry in the curated `_CONCEPTS` table in
 `intelligence/precedent_check.py` ("module-level" counts only before a state-like noun such as
 cache, dict or registry, so "add a module-level docstring" is not global state). A term preceded

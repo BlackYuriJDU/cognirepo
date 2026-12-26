@@ -344,6 +344,73 @@ class TestProhibitiveDecisions:
                             "obfuscate the build output"):
             assert self._decision_conflicts(instruction) == [], instruction
 
+    def test_code_and_production_are_places(self):
+        # #581 review: these are the restriction, not "everywhere"
+        self._record("never store secrets in source code")
+        self._record("never hold credentials in code")
+        self._record("never use SQLite in production")
+        for instruction in ("store secrets in the keyring",
+                            "hold credentials in the keyring",
+                            "use SQLite for the tests"):
+            assert self._decision_conflicts(instruction) == [], instruction
+        for instruction in ("store secrets in the source code",
+                            "hold the credentials in code",
+                            "use SQLite in production",
+                            "use SQLite in prod"):
+            assert len(self._decision_conflicts(instruction)) == 1, instruction
+
+    def test_a_dotted_use_of_a_forbidden_name_is_found(self):
+        # #581 review: the instruction's dotted name offers its parts, the decision's stays whole
+        self._record("never use pickle")
+        self._record("never write logs to stdout")
+        self._record("don't use os.path")
+        self._record("don't use yaml.load")
+        for instruction in ("use pickle.dumps to save the graph",
+                            "write logs to sys.stdout",
+                            "use os.path.join for the config path"):
+            assert len(self._decision_conflicts(instruction)) == 1, instruction
+        for instruction in ("use yaml.safe_load to read the config",
+                            "use json.dumps to save the graph, not pickle.dumps",
+                            "write logs to sys.stderr, not sys.stdout"):
+            assert self._decision_conflicts(instruction) == [], instruction
+
+    def test_no_keeps_the_noun(self):
+        # #581 review: after "no", "import" and "log" are part of the forbidden thing
+        self._record("no import cycles")
+        self._record("no log files in the repo")
+        self._record("avoid cache stampedes")
+        self._record("no shared state")
+        for instruction in ("add cycle detection to the graph",
+                            "import cycle data from the report",
+                            "add a config file",
+                            "add a stampede test",
+                            "add a state machine"):
+            assert self._decision_conflicts(instruction) == [], instruction
+        for instruction in ("introduce an import cycle",
+                            "add a log file for the watcher",
+                            "add shared state to the router",
+                            "share state between the workers"):
+            assert len(self._decision_conflicts(instruction)) == 1, instruction
+
+    def test_no_with_a_verb_form_still_finds_the_contradiction(self):
+        self._record("no hardcoded API keys")
+        self._record("no use of pickle")
+        self._record("no logging to stdout")
+        for instruction in ("hardcode the API key in the client",
+                            "add a hardcoded API key",
+                            "use pickle to cache the index",
+                            "log to stdout"):
+            assert len(self._decision_conflicts(instruction)) == 1, instruction
+
+    def test_no_with_an_act_and_a_place(self):
+        # "writes" and "imports" are the forbidden act, which the instruction's verb proposes
+        self._record("no writes to disk")
+        self._record("no imports from tests")
+        for instruction in ("write the index to disk", "import the helpers from the tests"):
+            assert len(self._decision_conflicts(instruction)) == 1, instruction
+        for instruction in ("write the index to the store", "import the helpers", "add a test"):
+            assert self._decision_conflicts(instruction) == [], instruction
+
     def test_non_prohibitive_decisions_never_match_on_this_path(self):
         from data.memory.episodic_memory import log_event
 
