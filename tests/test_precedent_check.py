@@ -325,6 +325,32 @@ class TestProhibitiveDecisions:
         assert len(self._decision_conflicts("use pickle to cache the index")) == 1
         assert len(self._decision_conflicts("add a dependency on requests")) == 1
 
+    def test_code_and_production_are_places(self):
+        # #581 review: only scopes that mean "everywhere" are ignored
+        self._record("never store secrets in source code")
+        self._record("never use SQLite in production")
+        for instruction in ("store secrets in the keyring",
+                            "use SQLite for the tests"):
+            assert self._decision_conflicts(instruction) == [], instruction
+        assert len(self._decision_conflicts("store the secrets in the source code")) == 1
+        assert len(self._decision_conflicts("use SQLite in production")) == 1
+
+    def test_dotted_uses_offer_their_parts(self):
+        # #581 review: a decision about pickle or stdout still sees pickle.dumps and sys.stdout
+        self._record("never use pickle")
+        self._record("never write logs to stdout")
+        assert len(self._decision_conflicts("use pickle.dumps to save the graph")) == 1
+        assert len(self._decision_conflicts("write logs to sys.stdout")) == 1
+
+    def test_no_keeps_the_noun(self):
+        # #581 review: after "no" the next word is part of the forbidden thing
+        self._record("no import cycles")
+        self._record("no log files in the repo")
+        for instruction in ("add cycle detection to the graph",
+                            "add a config file"):
+            assert self._decision_conflicts(instruction) == [], instruction
+        assert len(self._decision_conflicts("add an import cycle between the two modules")) == 1
+
     def test_concept_matches_need_the_place_too(self):
         # #581 review: a decision about tests says nothing about the indexer
         self._record("never use global state in tests")

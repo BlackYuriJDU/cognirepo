@@ -151,7 +151,7 @@ def _inflections(verb: str) -> set[str]:
 _VERB_WORDS = frozenset(form for verb in _PROPOSE_VERBS for form in _inflections(verb))
 _VERB_FORMS = r"(?:" + "|".join(sorted(_VERB_WORDS, key=len, reverse=True)) + r")"
 _PROHIBITION = re.compile(
-    r"^\s*(?:never|don\'?t|do\s+not|must\s+not|should\s+not|shouldn\'?t|avoid|no|stop)\s+"
+    r"^\s*(?P<cue>never|don\'?t|do\s+not|must\s+not|should\s+not|shouldn\'?t|avoid|no|stop)\s+"
     r"(?:(?P<verb>" + _VERB_FORMS + r")\s+(?:(?:to|on|in)\s+)?)?"
     r"(?P<phrase>.+)$",
     re.IGNORECASE,
@@ -231,9 +231,10 @@ _STOPWORDS = frozenset({"the", "and", "for", "any", "all", "new", "with", "into"
 # yaml.load and not yaml (#581 review); a sentence's final dot is not part of a word.
 _WORD = re.compile(r"[\w'-]+(?:\.[\w'-]+)*")
 # Scope words that only mean "anywhere": "never use pickle in this codebase" names no place.
-_GENERIC_SCOPES = frozenset({"project", "codebase", "repo", "repository", "code", "source",
-                             "anything", "anywhere", "everywhere", "app", "application", "here",
-                             "general", "production", "prod"})
+# "code", "source code", "app" and "production" are real places ("never store secrets in
+# source code", "never use SQLite in production") and stay (#581 review).
+_GENERIC_SCOPES = frozenset({"project", "codebase", "repo", "repository", "anything", "anywhere",
+                             "everywhere", "here", "general"})
 
 
 def _norm(word: str) -> str:
@@ -295,7 +296,15 @@ def _instruction_words(instruction: str, end: int | None = None) -> list[str]:
         end = _action_end(instruction)
     if end is None:
         return []
-    return [w.lower() for w in _WORD.findall(instruction[end:])]
+    words = []
+    for word in _WORD.findall(instruction[end:]):
+        words.append(word.lower())
+        # A dotted name also offers its parts, so "use pickle.dumps" proposes pickle and
+        # "write logs to sys.stdout" names stdout; a decision that names a dotted name
+        # (yaml.load) still needs the whole name (#581 review).
+        if "." in word:
+            words.extend(part.lower() for part in word.split(".") if part)
+    return words
 
 
 def _negated(words: list[str], index: int) -> bool:
@@ -382,7 +391,11 @@ def _prohibition_matches(instruction: str, decisions: list[dict]) -> list[dict]:
             continue
         phrase = found.group("phrase")
         decision_verb = ""
-        if not found.group("verb"):
+        if found.group("cue").lower() == "no":
+            # "no" is followed by a noun, not a verb: "no import cycles" forbids import
+            # cycles, and "no log files in the repo" forbids log files (#581 review).
+            phrase = found.group(0)[found.end("cue"):].strip()
+        elif not found.group("verb"):
             # "never hardcode API keys": a leading word the instruction opens with too is the
             # decision's verb, not part of the forbidden thing.
             head = re.match(r"([A-Za-z][\w-]*)\s+(\S.*)$", phrase)

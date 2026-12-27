@@ -781,10 +781,14 @@ caches/cache). When the decision names a place after the preposition ("never sto
 config files", "never write logs to stdout"), the instruction must name the place too, whatever the
 length of the head, so "store API keys in the keyring" and "store the API keys" are not flagged.
 A place named only under a negation does not count ("write logs to stderr, not stdout"), and scope
-words that mean "anywhere" (project, codebase, repo, code, app, ...) are not a place, so "never use
-pickle in this codebase" still matches "use pickle to cache the index". A dotted name is one word
-("don't use yaml.load" forbids yaml.load, not yaml.safe_load), and a dot ends the head only when a
-space or the end of the text follows it. A match can also come from a term of the same entry in the curated `_CONCEPTS` table in
+words that mean "anywhere" (project, codebase, repo, anywhere, ...) are not a place, so "never use
+pickle in this codebase" still matches "use pickle to cache the index"; "code", "source code" and
+"production" are places ("never use SQLite in production" leaves "use SQLite for the tests" alone).
+A dotted name in a decision is one word ("don't use yaml.load" forbids yaml.load, not
+yaml.safe_load), while a dotted name in the instruction also offers its parts ("use pickle.dumps"
+proposes pickle, "write logs to sys.stdout" names stdout); a dot ends the head only when a space
+or the end of the text follows it. After "no" the next word is part of the head, not a verb ("no
+import cycles" forbids import cycles, so "add cycle detection" is not flagged). A match can also come from a term of the same entry in the curated `_CONCEPTS` table in
 `intelligence/precedent_check.py` ("module-level" counts only before a state-like noun such as
 cache, dict or registry, so "add a module-level docstring" is not global state). A term preceded
 by a negation within four words ("not in a global variable", "never relies on global state",
